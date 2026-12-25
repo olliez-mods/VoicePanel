@@ -1,0 +1,6 @@
+.venv/
+models/
+samples/
+__pycache__/
+.claude-plugin/types/
+config.ini

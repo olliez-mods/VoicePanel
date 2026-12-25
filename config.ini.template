@@ -1,0 +1,28 @@
+# Microphone: part of its name (e.g. Arctis), or "default" for the Windows default
+microphone=default
+
+# Whisper model folder, and where it runs: cuda (graphics card) or cpu
+whisper_model=models/small.en
+whisper_device=cuda
+
+# Words it would otherwise mishear
+vocabulary=Claude, Haiku, YummyLife, OHOL, 2HOL, TMA, MEPS
+
+# Seconds of quiet that mean you have finished talking
+pause_seconds=0.8
+
+# How sure it must be that a sound is speech, 0 to 1
+speech_threshold=0.5
+
+# Kokoro voice (see samples folder) and how fast it talks, 1.0 is normal
+voice=af_heart
+voice_speed=1.0
+
+# Speaker: part of its name (e.g. Arctis), or "default" for the Windows default
+speaker=default
+
+# Seconds the microphone stays open for a reply after it speaks, 0 to turn that off
+listen_seconds=10
+
+# Say this any time to start talking, leave blank to turn it off
+wake_phrase=hey claude

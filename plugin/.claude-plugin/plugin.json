@@ -1,0 +1,6 @@
+{
+  "name": "voice-panel",
+  "version": "0.2.0",
+  "description": "Talk with Claude Code out loud while it works",
+  "types": "./types/index.d.ts"
+}
