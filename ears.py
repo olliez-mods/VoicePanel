@@ -11,6 +11,9 @@ from listener import LEAD_IN_SECONDS, MIN_SPEECH_SECONDS, microphone_blocks
 CHECK_SECONDS = 0.6
 INTERRUPT_SECONDS = 0.16
 INTERRUPT_LEAD_SECONDS = 0.7
+KEEP_SECONDS = 15
+OWN_TAIL_SECONDS = 0.5
+OWN_WORDS_MATCH = 0.85
 ECHO_WINDOW_SECONDS = 0.5
 ECHO_SEARCH_SECONDS = 1.5
 ECHO_TAPS = 400
@@ -35,7 +38,14 @@ def echo_share(heard, played):
         return 0.0
     size = len(heard) + len(played)
     match = np.fft.irfft(np.fft.rfft(played, size) * np.conj(np.fft.rfft(heard, size)), size)[: len(played) - len(heard)]
-    lag = int(np.argmax(np.abs(match)))
+    energy = np.cumsum(np.concatenate([[0], played**2]))
+    energy = (energy[len(heard):] - energy[:-len(heard)])[: len(match)]
+    likeness = np.abs(match) / np.sqrt(energy + energy.max() * 1e-3 + 1e-12)
+    lags = {int(np.argmax(np.abs(match))), int(np.argmax(likeness))}
+    return max(share_at(lag, heard, played) for lag in lags)
+
+
+def share_at(lag, heard, played):
     padded = np.concatenate([np.zeros(ECHO_TAPS), played, np.zeros(ECHO_TAPS)])
     start = lag + ECHO_TAPS + ECHO_TAPS // 4
     paths = np.stack([padded[start - tap:start - tap + len(heard)] for tap in range(ECHO_TAPS)], axis=1)
@@ -43,6 +53,17 @@ def echo_share(heard, played):
     power += np.eye(ECHO_TAPS) * (np.trace(power) / ECHO_TAPS * 1e-3 + 1e-9)
     echo = paths @ np.linalg.solve(power, paths.T @ heard)
     return 1 - float(np.sum((heard - echo) ** 2) / (np.sum(heard**2) + 1e-12))
+
+
+def strip_own_words(text, said):
+    found = list(re.finditer(r"[a-z0-9']+", text.lower()))
+    words, said = [match.group() for match in found], words_of(said)
+    for size in range(min(len(words), len(said)), 1, -1):
+        start = " ".join(words[:size])
+        for i in range(len(said) - size + 1):
+            if SequenceMatcher(None, start, " ".join(said[i:i + size])).ratio() >= OWN_WORDS_MATCH:
+                return text[found[size - 1].end():].lstrip(" ,.!?-")
+    return text
 
 
 class Ears:
@@ -119,6 +140,7 @@ class Ears:
     def listen(self, blocks):
         lead_in = deque(maxlen=self.blocks_in(LEAD_IN_SECONDS))
         speech, spoken, quiet, unchecked, own_checks, reason = [], 0, 0, 0, 0, None
+        echo_checks, voice_start, has_echo, own_tail = 0, None, False, 0
         for block in blocks:
             if not self.needs_microphone():
                 break
@@ -130,8 +152,10 @@ class Ears:
                     self.waited += 1
                     if self.waited > self.blocks_in(self.reply_seconds):
                         self.close_reply()
-                if is_speech:
+                own_tail -= 1
+                if is_speech and own_tail < 0:
                     speech, spoken, quiet, unchecked, own_checks = list(lead_in), 1, 0, 0, 0
+                    echo_checks, voice_start, has_echo = 0, None, False
                     reason = "reply" if self.mode == "reply" else None
                     self.is_hearing = reason is not None
                     lead_in.clear()
@@ -143,17 +167,32 @@ class Ears:
             quiet = 0 if is_speech else quiet + 1
             is_finished = quiet >= self.listener.pause_blocks
             if reason is None:
-                speech = speech[-self.blocks_in(TAIL_SECONDS) - 1:]
+                extra = max(0, len(speech) - self.blocks_in(KEEP_SECONDS))
+                speech = speech[extra:]
+                if voice_start is not None:
+                    voice_start = max(0, voice_start - extra)
+                if is_speech and spoken % self.blocks_in(INTERRUPT_SECONDS) == 0:
+                    if self.is_echo(speech):
+                        own_checks, echo_checks = 0, echo_checks + 1
+                        has_echo = has_echo or echo_checks >= 2
+                        if echo_checks >= 3:
+                            voice_start = None
+                    else:
+                        own_checks, echo_checks = own_checks + 1, 0
+                        if voice_start is None:
+                            voice_start = max(0, len(speech) - self.blocks_in(INTERRUPT_LEAD_SECONDS)) if has_echo else 0
 
             if reason is None and self.mode == "reply":
-                speech = speech[-self.blocks_in(LEAD_IN_SECONDS):]
-                reason, spoken, self.is_hearing = "reply", 1, True
+                if voice_start is None and has_echo:
+                    speech, own_tail = [], self.blocks_in(OWN_TAIL_SECONDS)
+                    lead_in.clear()
+                    continue
+                speech = speech[voice_start or 0:]
+                reason, self.is_hearing = "reply", True
             elif reason is None and self.mode == "speaking":
-                if is_speech and spoken % self.blocks_in(INTERRUPT_SECONDS) == 0:
-                    own_checks = 0 if self.is_echo(speech) else own_checks + 1
                 if own_checks >= 2:
                     own_checks = 0
-                    speech = speech[-self.blocks_in(INTERRUPT_LEAD_SECONDS):]
+                    speech = speech[voice_start:]
                     reason, self.is_hearing, self.mode = "interrupt", True, "reply"
                     self.speaker.stop()
                     self.send("listening")
@@ -169,12 +208,14 @@ class Ears:
 
             if is_finished:
                 if reason and spoken >= self.blocks_in(MIN_SPEECH_SECONDS):
-                    self.finish(np.concatenate(speech), reason)
+                    self.finish(np.concatenate(speech), reason, has_echo)
                 speech, reason, self.is_hearing = [], None, False
         self.is_hearing = False
 
-    def finish(self, audio, reason):
+    def finish(self, audio, reason, has_echo):
         text = self.listener.transcribe(audio)
+        if has_echo and reason != "wake":
+            text = strip_own_words(text, self.speaker.recently_said())
         is_false_alarm = reason == "wake" and self.find_wake(words_of(text)) is None
         if reason != "reply" or self.wake_words:
             text = self.strip_wake(text)
@@ -184,8 +225,9 @@ class Ears:
         elif is_false_alarm:
             self.mode = "wake"
             self.send("idle")
-        elif is_only_call and reason != "reply":
-            self.speaker.chime()
+        elif is_only_call and (reason != "reply" or has_echo):
+            if reason == "interrupt":
+                self.speaker.chime()
             self.open_reply()
         else:
             self.mode = "wake"

@@ -47,11 +47,12 @@ class Speaker:
         self.device = device
         self.lang = "en-gb" if voice.startswith("b") else "en-us"
         self.played = []
+        self.said = []
 
     def play(self, audio, rate=RATE):
         size = int(len(audio) * MIC_RATE / rate)
         heard = np.interp(np.arange(size) * rate / MIC_RATE, np.arange(len(audio)), audio).astype(np.float32)
-        self.played = self.played[-3:] + [(time.monotonic(), heard)]
+        self.played = self.played[-7:] + [(time.monotonic(), heard)]
         sd.play(audio, rate, device=self.device)
 
     def recently_played(self, seconds):
@@ -71,11 +72,18 @@ class Speaker:
             sd.wait()
             if is_cancelled():
                 return
+            self.said = self.said[-1:] + [sentence]
             self.play(audio)
         sd.wait()
 
+    def recently_said(self):
+        return " ".join(self.said)
+
     def stop(self):
         sd.stop()
+        if self.played:
+            began, audio = self.played[-1]
+            self.played[-1] = (began, audio[: int((time.monotonic() - began) * MIC_RATE)])
 
     def chime(self):
         self.play(LISTENING_SOUND.astype(np.float32), SOUND_RATE)
