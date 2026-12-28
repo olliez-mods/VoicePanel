@@ -1,9 +1,9 @@
-# Microphone: part of its name (e.g. Arctis), or "default" for the Windows default
+# Microphone: part of its name (e.g. Arctis), or "default" for the system default
 microphone=default
 
-# Whisper model folder, and where it runs: cuda (graphics card) or cpu
+# Whisper model folder, and where it runs: auto, cuda (NVIDIA), mps (Apple Silicon) or cpu
 whisper_model=models/small.en
-whisper_device=cuda
+whisper_device=auto
 
 # Words it would otherwise mishear
 vocabulary=Claude, Haiku, YummyLife, OHOL, 2HOL, TMA, MEPS
@@ -18,11 +18,11 @@ speech_threshold=0.5
 voice=af_heart
 voice_speed=1.0
 
-# Speaker: part of its name (e.g. Arctis), or "default" for the Windows default
+# Speaker: part of its name (e.g. Arctis), or "default" for the system default
 speaker=default
 
 # Seconds the microphone stays open for a reply after it speaks, 0 to turn that off
 listen_seconds=10
 
-# Say this any time to start talking, leave blank to turn it off
-wake_phrase=hey claude
+# Say any of these to start talking, separated by commas, leave blank to turn it off
+wake_phrase=hey claude, yo claude, claude wake up, wake up claude

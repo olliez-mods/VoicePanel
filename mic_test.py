@@ -13,7 +13,7 @@ microphone = find_microphone(QuickIni.get_value("microphone", "default"))
 print("Loading Whisper...")
 listener = Listener(
     QuickIni.get_value("whisper_model", "models/small.en"),
-    QuickIni.get_value("whisper_device", "cuda"),
+    QuickIni.get_value("whisper_device", "auto"),
     QuickIni.get_value("vocabulary", ""),
     float(QuickIni.get_value("pause_seconds", 0.8)),
     float(QuickIni.get_value("speech_threshold", 0.5)),

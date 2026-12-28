@@ -1,5 +1,7 @@
 import os
+import platform
 import queue
+import sys
 import sysconfig
 from collections import deque
 from pathlib import Path
@@ -9,12 +11,14 @@ os.environ["PATH"] = f"{CUDA_BIN}{os.pathsep}{os.environ['PATH']}"
 
 import numpy as np
 import sounddevice as sd
+from ctranslate2 import get_cuda_device_count
 from faster_whisper import WhisperModel
 from silero_vad_lite import SileroVAD
 
 RATE = 16000
 LEAD_IN_SECONDS = 0.4
 MIN_SPEECH_SECONDS = 0.25
+COMPUTE_TYPES = {"cuda": "int8_float16", "mps": "float16", "cpu": "int8"}
 
 
 def find_microphone(name):
@@ -40,10 +44,28 @@ def microphone_blocks(device, size):
                 raise RuntimeError("No audio from the microphone. Is it switched on?") from None
 
 
+def load_whisper(model, device):
+    whisper = WhisperModel(model, device=device, compute_type=COMPUTE_TYPES[device])
+    list(whisper.transcribe(np.zeros(RATE, dtype=np.float32), language="en")[0])
+    return whisper
+
+
+def find_whisper(model, device):
+    if device != "auto":
+        return load_whisper(model, device)
+    is_apple_silicon = sys.platform == "darwin" and platform.machine() == "arm64"
+    graphics = "cuda" if get_cuda_device_count() else "mps" if is_apple_silicon else None
+    if graphics:
+        try:
+            return load_whisper(model, graphics)
+        except Exception as error:
+            print(f"Whisper can't use {graphics}, using cpu: {error}", file=sys.stderr)
+    return load_whisper(model, "cpu")
+
+
 class Listener:
     def __init__(self, model, device, vocabulary, pause_seconds, threshold):
-        compute = "int8_float16" if device == "cuda" else "int8"
-        self.whisper = WhisperModel(model, device=device, compute_type=compute)
+        self.whisper = find_whisper(model, device)
         self.vad = SileroVAD(RATE)
         self.block_size = self.vad.window_size_samples
         self.vocabulary = vocabulary

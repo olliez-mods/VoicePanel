@@ -28,6 +28,12 @@ def words_of(text):
     return re.findall(r"[a-z0-9']+", text.lower())
 
 
+def is_phrase(words, phrase):
+    if len(words) != len(phrase) or any(len(want) < 3 and word != want for word, want in zip(words, phrase)):
+        return False
+    return SequenceMatcher(None, " ".join(words), " ".join(phrase)).ratio() >= WAKE_MATCH
+
+
 def halve(audio):
     return audio[: len(audio) // 2 * 2].reshape(-1, 2).mean(axis=1)
 
@@ -67,14 +73,15 @@ def strip_own_words(text, said):
 
 
 class Ears:
-    def __init__(self, listener, microphone, wake_phrase, reply_seconds, speaker, send):
+    def __init__(self, listener, microphone, wake_phrases, reply_seconds, speaker, send):
         self.listener = listener
         self.microphone = microphone
-        self.wake_words = words_of(wake_phrase)
+        self.wake_phrases = [words_of(phrase) for phrase in wake_phrases.split(",") if words_of(phrase)]
         self.reply_seconds = reply_seconds
         self.speaker = speaker
         self.send = send
         self.is_muted = False
+        self.is_away = False
         self.is_hearing = False
         self.mode = "wake"
         self.waited = 0
@@ -83,7 +90,7 @@ class Ears:
         return max(1, round(seconds * 16000 / self.listener.block_size))
 
     def needs_microphone(self):
-        return not self.is_muted and (bool(self.wake_words) or self.mode != "wake")
+        return not self.is_muted and not self.is_away and (bool(self.wake_phrases) or self.mode != "wake")
 
     def open_reply(self):
         self.waited = 0
@@ -97,19 +104,22 @@ class Ears:
             self.send("idle")
 
     def find_wake(self, words):
-        size = len(self.wake_words)
-        for start in range(len(words) - size + 1 if size else 0):
-            candidate = " ".join(words[start:start + size])
-            if SequenceMatcher(None, candidate, " ".join(self.wake_words)).ratio() >= WAKE_MATCH:
-                return start + size
-        return None
+        found = None
+        for start in range(len(words)):
+            if found and start >= found[1]:
+                break
+            for phrase in self.wake_phrases:
+                if is_phrase(words[start:start + len(phrase)], phrase):
+                    end = start + len(phrase)
+                    found = (found[0], max(found[1], end)) if found else (start, end)
+        return found
 
-    def strip_wake(self, text):
-        end = self.find_wake(words_of(text))
-        if end is None:
+    def strip_wake(self, text, is_start_only):
+        found = self.find_wake(words_of(text))
+        if found is None or is_start_only and found[0] > 0:
             return text
         matches = list(re.finditer(r"[a-z0-9']+", text.lower()))
-        return text[matches[end - 1].end():].lstrip(" ,.!?-")
+        return text[matches[found[1] - 1].end():].lstrip(" ,.!?-")
 
     def is_called(self, speech):
         tail = speech[-self.blocks_in(TAIL_SECONDS):]
@@ -217,10 +227,9 @@ class Ears:
         if has_echo and reason != "wake":
             text = strip_own_words(text, self.speaker.recently_said())
         is_false_alarm = reason == "wake" and self.find_wake(words_of(text)) is None
-        if reason != "reply" or self.wake_words:
-            text = self.strip_wake(text)
+        text = self.strip_wake(text, is_start_only=reason != "wake")
         is_only_call = not text or " ".join(words_of(text)) in STOP_PHRASES
-        if self.is_muted:
+        if self.is_muted or self.is_away:
             self.mode = "wake"
         elif is_false_alarm:
             self.mode = "wake"

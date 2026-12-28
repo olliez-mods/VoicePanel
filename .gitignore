@@ -4,3 +4,4 @@ samples/
 __pycache__/
 .claude-plugin/types/
 config.ini
+config.ini.bak

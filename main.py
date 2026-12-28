@@ -1,15 +1,13 @@
 import json
-import msvcrt
 import queue
 import sys
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 from quick_ini import QuickIni
 
 from ears import Ears
+from floor import Floor
 from listener import Listener, find_microphone
 from speaker import Speaker, find_speaker
 
@@ -18,19 +16,25 @@ def send(event, **fields):
     print(json.dumps({"event": event, **fields}), flush=True)
 
 
-def claim_wake_phrase():
-    lock = open(Path(tempfile.gettempdir()) / "voice-panel.lock", "w")
-    try:
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-        return lock
-    except OSError:
-        return None
+def on_floor(is_mine):
+    global round_number
+    ears.is_away = not is_mine
+    if is_mine:
+        send("here")
+        return
+    round_number += 1
+    speaker.stop()
+    ears.mode = "wake"
+    send("away")
 
 
 def read_messages():
     global round_number
     for line in sys.stdin:
         message = json.loads(line)
+        if message.get("claim"):
+            floor.claim()
+            continue
         if "mute" in message:
             ears.is_muted = message["mute"]
             if ears.is_muted:
@@ -44,6 +48,8 @@ def handle(number, message):
     def is_cancelled():
         return number != round_number or ears.mode != "speaking"
 
+    if not floor.wait():
+        return
     if not message.get("say"):
         ears.close_reply()
         return
@@ -81,24 +87,26 @@ speaker = Speaker(
 )
 listener = Listener(
     QuickIni.get_value("whisper_model", "models/small.en"),
-    QuickIni.get_value("whisper_device", "cuda"),
+    QuickIni.get_value("whisper_device", "auto"),
     QuickIni.get_value("vocabulary", ""),
     float(QuickIni.get_value("pause_seconds", 0.8)),
     float(QuickIni.get_value("speech_threshold", 0.5)),
 )
-wake_lock = claim_wake_phrase()
-wake_phrase = str(QuickIni.get_value("wake_phrase", "hey claude") or "") if wake_lock else ""
+wake_phrases = str(QuickIni.get_value("wake_phrase", "hey claude") or "")
 ears = Ears(
     listener,
     microphone,
-    wake_phrase,
+    wake_phrases,
     reply_seconds,
     speaker,
     send,
 )
+ears.is_away = True
+floor = Floor(on_floor)
 threading.Thread(target=read_messages, daemon=True).start()
 threading.Thread(target=ears.run, daemon=True).start()
-send("ready", wake=wake_phrase)
+send("ready", wake=wake_phrases.split(",")[0].strip())
+floor.start()
 
 while (item := messages.get()) is not None:
     try:

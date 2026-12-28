@@ -1,5 +1,5 @@
 export type Line = { who: 'voice' | 'you' | 'task' | 'side' | 'command'; text: string }
-export type Activity = 'starting' | 'idle' | 'thinking' | 'speaking' | 'listening' | 'stopped'
+export type Activity = 'starting' | 'idle' | 'thinking' | 'speaking' | 'listening' | 'stopped' | 'away'
 
 declare module 'claude-code' {
   interface PluginState {
